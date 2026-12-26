@@ -65,9 +65,9 @@
   #fireBtn.empty { opacity: .38; }
   #fireBtn.btap-hidden { display: none; }
 
-  .tabs { display: flex; gap: 8px; margin: 0 0 12px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
   .tab {
-    flex: 1; appearance: none; cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 700;
+    flex: 1 1 26%; appearance: none; cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 700;
     padding: 9px 8px; border-radius: 11px; letter-spacing: .3px;
     background: rgba(255,255,255,.04); color: #93a3c4;
     border: 1px solid rgba(140,170,255,.16);
@@ -285,7 +285,7 @@
 </div>
 
 <button id="fireBtn" aria-label="Fire">◎</button>
-<button class="btn primary hidden" id="dockBtn">⇪ Dock &amp; upgrade</button>
+<button class="btn primary hidden" id="dockBtn">⇪ Bridge Command</button>
 <button class="btn primary hidden" id="colonizeBtn">✦ Colonize <span id="colonizeName"></span></button>
 
 <div class="toastWrap" id="toasts"></div>
@@ -304,12 +304,14 @@
 
 <div class="overlay hidden" id="shop">
   <div class="panel">
-    <h2>Shipyard <span id="shopOre" class="big" style="color:#7ef0c4;font-size:16px">◈ 0</span></h2>
+    <h2>Bridge Command <span id="shopOre" class="big" style="color:#7ef0c4;font-size:16px">◈ 0</span></h2>
     <p class="sub">Docked aboard <b id="shopMs">MS Argo</b>. Her tractor beam gathers the ore you blast loose — spend it here. Fittings are yours to keep, even if the hull blows.</p>
     <div class="tabs">
-      <button class="tab on" id="tabEscort">🚀 Escort</button>
-      <button class="tab mom" id="tabMother">▣ Mothership</button>
-      <button class="tab" id="tabColony">🌍 Colony</button>
+      <button class="tab on" id="tabEscort">🛠 Shipyard</button>
+      <button class="tab mom" id="tabMother">⚙ Engineering Bay</button>
+      <button class="tab" id="tabColony">🌍 Planetary Commission</button>
+      <button class="tab" id="tabDiplomacy">🕊 Governor Quarters</button>
+      <button class="tab" id="tabTrade">💱 Trader Lounge</button>
     </div>
     <div id="upList"></div>
     <div class="footrow">
@@ -320,12 +322,14 @@
 
 <div class="overlay hidden" id="shop2">
   <div class="panel">
-    <h2>Shipyard <span id="shopOre2" class="big" style="color:#7ef0c4;font-size:16px">◈ 0</span></h2>
+    <h2>Bridge Command <span id="shopOre2" class="big" style="color:#7ef0c4;font-size:16px">◈ 0</span></h2>
     <p class="sub">Docked aboard <b id="shopMs2">MS Argo</b>. Her tractor beam gathers the ore you blast loose — spend it here. Fittings are yours to keep, even if the hull blows.</p>
     <div class="tabs">
-      <button class="tab on" id="tabEscort2">🚀 Escort</button>
-      <button class="tab mom" id="tabMother2">▣ Mothership</button>
-      <button class="tab" id="tabColony2">🌍 Colony</button>
+      <button class="tab on" id="tabEscort2">🛠 Shipyard</button>
+      <button class="tab mom" id="tabMother2">⚙ Engineering Bay</button>
+      <button class="tab" id="tabColony2">🌍 Planetary Commission</button>
+      <button class="tab" id="tabDiplomacy2">🕊 Governor Quarters</button>
+      <button class="tab" id="tabTrade2">💱 Trader Lounge</button>
     </div>
     <div id="upList2"></div>
     <div class="footrow">
@@ -693,6 +697,165 @@
   let cam = P1.cam;
   let pad = P1.pad;
   function setCP(p) { CP = p; cam = p.cam; pad = p.pad; return p; }
+
+  /* ---------- diplomacy ----------
+     Every fleet — both player fleets and the four rivals — has a relation with
+     every other fleet: 'war' (default), 'peace' or 'ally'.
+       peace: neither side's rounds can hit the other's ships or motherships
+       ally : peace, plus planet perks are shared and motherships repair the
+              ships and hulls of their allies. */
+  const DIP_FLEET = fid => {
+    if (fid === 'argo') return { id: 'argo', name: 'MS ARGO', col: '#8cf0ff', player: 0 };
+    if (fid === 'green') return { id: 'green', name: 'MS VIRIDIAN', col: '#7dff8c', player: 1 };
+    const f = FACTIONS.find(x => x.id === fid);
+    return f ? { id: f.id, name: f.name, col: f.col, rival: true } : null;
+  };
+  const DIP_IDS = ['argo', 'green', 'kestrel', 'vulture', 'hornet', 'crimson'];
+  function dipKey(a, b) { return a < b ? a + '|' + b : b + '|' + a; }
+  function relation(a, b) {
+    if (!a || !b) return 'war';
+    if (a === b) return 'self';
+    return (G.dip && G.dip[dipKey(a, b)]) || 'war';
+  }
+  const atPeace = (a, b) => { const r = relation(a, b); return r === 'peace' || r === 'ally'; };
+  // a fleet may shoot at, and colonise against, only fleets it is not at peace with
+  const hostile = (a, b) => !!a && !!b && a !== b && !atPeace(a, b);
+  const allied = (a, b) => relation(a, b) === 'ally';
+  function setRelation(a, b, rel) {
+    if (!a || !b || a === b) return;
+    if (!G.dip) G.dip = {};
+    if (rel === 'war') delete G.dip[dipKey(a, b)]; else G.dip[dipKey(a, b)] = rel;
+    if (G.offers) G.offers = G.offers.filter(o => !((o.from === a && o.to === b) || (o.from === b && o.to === a)));
+    if (PL[0]) PL[0].store.dip = G.dip;
+  }
+  /* ---------- diplomacy rating ----------
+     Every pair of fleets has a rating from -100 (blood feud) to +100 (trusted
+     friends). Hostile acts lower it, friendly acts raise it. Rivals use it to
+     decide whether to send offers and whether to accept yours. */
+  function metroOwnerFid() { const mp = bodyByName('Metropolis'); return mp && mp.colony ? mp.colony.fleet : ''; }
+  function rating(a, b) {
+    if (!a || !b || a === b) return 0;
+    const v = G.dipR && G.dipR[dipKey(a, b)];
+    let out = typeof v === 'number' ? v : 0;
+    // owning Metropolis lifts the owner's standing with every rival
+    const mo = metroOwnerFid();
+    if (mo && (a === mo || b === mo) && TUNE.metroRatingBonus) {
+      const other = a === mo ? b : a;
+      const of = DIP_FLEET(other);
+      if (of && of.rival) out += TUNE.metroRatingBonus;
+    }
+    return clamp(out, -100, 100);
+  }
+  function addRating(a, b, d) {
+    if (!a || !b || a === b || !d) return;
+    if (!G.dipR) G.dipR = {};
+    const k = dipKey(a, b);
+    const v = clamp(((G.dipR[k] || 0) + d), -100, 100);
+    G.dipR[k] = Math.round(v * 10) / 10;
+    if (PL[0]) PL[0].store.dipR = G.dipR;
+  }
+  // a hostile act: a hit on another fleet's ship, mothership, escort or colony
+  function dipHit(src, victim, dmg) {
+    addRating(src, victim, -Math.min(TUNE.dipHitMax, TUNE.dipHitBase + dmg * TUNE.dipHitPerDmg));
+  }
+  function dipKill(src, victim) { addRating(src, victim, -TUNE.dipKill); }
+
+  /* ---------- offers: rivals propose truces and alliances ---------- */
+  function offerPending(from, to, want) {
+    return (G.offers || []).some(o => o.from === from && o.to === to && o.want === want);
+  }
+  function pushOffer(from, to, want) {
+    if (!G.offers) G.offers = [];
+    if (offerPending(from, to, want)) return false;
+    G.offers.push({ from, to, want, t: G.t });
+    if (to === 'argo' || to === 'green') {
+      const p = playerOfFid(to);
+      toast(DIP_FLEET(from).name + (want === 'ally' ? ' proposes an alliance' : ' offers a truce'));
+    }
+    return true;
+  }
+  function clearOffers(from, to) {
+    if (!G.offers) return;
+    G.offers = G.offers.filter(o => !(o.from === from && o.to === to));
+  }
+  // rivals think about offers once in a while, driven by the rating and the relation
+  function dipOfferTick(rv, dt) {
+    if (!rv.f || rv.dead) return;
+    rv.offerT = (rv.offerT === undefined ? rnd(12, 30) : rv.offerT - dt);
+    if (rv.offerT > 0) return;
+    rv.offerT = rnd(22, 40);
+    for (const p of PL) {
+      if (!p.fid || p.fid === rv.f.id) continue;
+      const r = rating(rv.f.id, p.fid), rel = relation(rv.f.id, p.fid);
+      if (rel === 'war' && r >= TUNE.dipSendTruceAt) pushOffer(rv.f.id, p.fid, 'peace');
+      else if (rel === 'peace' && r >= TUNE.dipSendAllyAt) pushOffer(rv.f.id, p.fid, 'ally');
+      else if (rel === 'ally' && r <= -TUNE.dipDropAllyAt) { setRelation(rv.f.id, p.fid, 'war'); clearOffers(rv.f.id, p.fid); }
+    }
+  }
+  const fmtRating = r => (r > 0 ? '+' : '') + Math.round(r);
+  // ids of every fleet this one is allied with (itself included)
+  function allyFleets(fid) {
+    const out = [fid];
+    for (const o of DIP_IDS) if (o !== fid && allied(fid, o)) out.push(o);
+    return out;
+  }
+  function storeOfFleet(fid) {
+    if (fid === 'argo') return P1.store;
+    if (fid === 'green') return PL[1] ? PL[1].store : null;
+    return null;
+  }
+  function rivalOfFleet(fid) {
+    for (const rv of G.rivals) if (rv.f && rv.f.id === fid) return rv;
+    return null;
+  }
+  // rough fleet strength: upgrades + ore worth, used for accepting negotiations
+  function fleetPower(fid) {
+    let s = 0;
+    const st = storeOfFleet(fid);
+    if (st) {
+      for (const k in st.up) s += (st.up[k] || 0);
+      for (const k in st.mup) s += (st.mup[k] || 0) * 2;
+      const pl = playerOfFid(fid);
+      if (pl && pl.mother) s += pl.mother.hp / 60;
+      return s + (st.ore + (st.crystal || 0) * 50) / 400;
+    }
+    const rv = rivalOfFleet(fid);
+    if (rv) {
+      for (const k in rv.up) s += (rv.up[k] || 0);
+      for (const k in rv.mup) s += (rv.mup[k] || 0) * 2;
+      return s + rv.hp / 60 + (rv.ore + (rv.crystal || 0) * 50) / 400;
+    }
+    return s;
+  }
+  // a rival answers a negotiation: she compares strengths and remembers grudges
+  function negotiate(from, to, want) {
+    // a player fleet is a human: offers between the two pilots are taken at once
+    if (to === 'argo' || to === 'green') return true;
+    const rv = rivalOfFleet(to);
+    if (!rv || rv.dead) return false;
+    const myS = fleetPower(from), theirS = fleetPower(to);
+    const cur = relation(from, to);
+    if (want === 'peace') {
+      if (cur !== 'war') return true;
+      // she accepts a truce when she is not clearly the stronger fleet and
+      // there is some goodwill left between the fleets
+      const r = rating(from, to);
+      if (r < TUNE.dipPeaceMin) return false;
+      if (myS >= theirS * TUNE.dipPeacePower) return true;
+      return r >= TUNE.dipPeaceRating && myS >= theirS * TUNE.dipPeaceRatingPower;
+    }
+    if (want === 'ally') {
+      if (cur === 'ally') return true;
+      if (cur !== 'peace') return false;
+      // an alliance needs real strength behind it and a real friendship
+      const r = rating(from, to);
+      if (r < TUNE.dipAllyMin) return false;
+      if (myS >= theirS * TUNE.dipAllyPower && r >= TUNE.dipAllyMin) return true;
+      return r >= TUNE.dipAllyHighRating && myS >= theirS * TUNE.dipAllyHighPower;
+    }
+    return false;
+  }
+
   // run fn as if it were player p's code (hit a ship, pay from p's bank, ...)
   function withCP(p, fn) {
     const old = CP;
@@ -782,9 +945,27 @@
     // crystal
     crystalChance: 0.015, crystalHp: 10, crystalTow: 0.33,
     crystalFrom: 2, crystalCost: 1, crystalGrow: 2,
-    // sun
+    // sun — damage per second, by ship type
     sunRange: 0.8,
+    sunDmgPlayer: 34, sunDmgArgo: 34, sunDmgRival: 34, sunDmgEscort: 34,
+    // diplomacy: allied motherships repair allied ships within this range
+    allyHeal: 0.12, allyHealRange: 1800, allyRepairBeams: true,
+    // diplomacy ratings (-100 .. +100): what every act is worth
+    dipHitBase: 0.04, dipHitPerDmg: 0.012, dipHitMax: 2,
+    dipKill: 8,
+    dipOreGain: 12, dipOrePer: 80,
+    dipCrystalGain: 15, dipCrystalPer: 15,
+    dipTruceGain: 12, dipAllyGain: 20,
+    dipRefuseTruce: 3, dipDeclineAlly: 4, dipDeclareWar: 25,
+    dipAcceptOfferTruce: 10, dipAcceptOfferAlly: 20, dipRejectOffer: 8,
+    // rivals send offers at these ratings
+    dipSendTruceAt: 12, dipSendAllyAt: 35, dipDropAllyAt: 50,
+    // rivals accept a truce / an alliance by rating and relative strength
+    dipPeaceMin: -25, dipPeacePower: 0.75, dipPeaceRating: 30, dipPeaceRatingPower: 0.5,
+    dipAllyMin: 20, dipAllyPower: 0.9, dipAllyHighRating: 55, dipAllyHighPower: 0.5,
     argoCrystalHp: 0.5, argoCrystalSpeed: 1400, argoCrystalRange: 3000, argoCrystalRivalRange: 2600,
+    // Metropolis: Trader Lounge exchange rates and its diplomatic weight
+    tradeOreForCrystal: 15, tradeCrystalForOre: 5, metroRatingBonus: 25,
     // colonies & colonizer
     colonizerOre: 1500, colonizerCrystal: 150,
     colonizeRange: 260, baseUpgradeRange: 420,
@@ -842,10 +1023,12 @@
       moon: { d: 157, size: 18, sp: 1.5, col: '#cfd9ff' } },
     { name: 'Juno',    orb: 3640, size: 122,  col: '#e8c78a', col2: '#8a663a', speed: 0.29, phase: 0.4, atmo: 'rgba(255,210,150,0.45)',
       ring: { r0: 167, r1: 277, tilt: 0.32, col: 'rgba(235,205,160,0.5)' } },
-    { name: 'Frost',   orb: 4720, size: 100,  col: '#a9d8f0', col2: '#36647e', speed: 0.20, phase: 5.5, atmo: 'rgba(140,210,255,0.5)' },
-    { name: 'Vast',    orb: 6000, size: 157, col: '#c9a0e8', col2: '#54346e', speed: 0.13, phase: 3.0, atmo: 'rgba(185,143,255,0.45)',
+    { name: 'Metropolis', orb: 4300, size: 125, col: '#f2c87a', col2: '#4a3a6e', speed: 0.245, phase: 2.1, atmo: 'rgba(255,205,130,0.55)',
+      moon: { d: 196, size: 17, sp: 1.3, col: '#ffe6b8' } },
+    { name: 'Frost',   orb: 5600, size: 100,  col: '#a9d8f0', col2: '#36647e', speed: 0.20, phase: 5.5, atmo: 'rgba(140,210,255,0.5)' },
+    { name: 'Vast',    orb: 6780, size: 157, col: '#c9a0e8', col2: '#54346e', speed: 0.13, phase: 3.0, atmo: 'rgba(185,143,255,0.45)',
       moon: { d: 227, size: 23, sp: 1.0, col: '#e6d9ff' } },
-    { name: 'Drift',   orb: 7240, size: 51,  col: '#949cab', col2: '#414857', speed: 0.09, phase: 2.2, atmo: null }
+    { name: 'Drift',   orb: 7900, size: 51,  col: '#949cab', col2: '#414857', speed: 0.09, phase: 2.2, atmo: null }
   ];
   BODIES.forEach(b => { b.x = 0; b.y = 0; b.colony = null; });
   window.BODIES = BODIES; // debug hook
@@ -856,6 +1039,7 @@
     Verdant: ['◈ Ore', 'The colony gathers ore into a pool at all times and fires ore cannon shots at hostile ships. When its mothership comes near, the whole pool is released around the planet to collect.'],
     Frost:   ['❖ Crystal', 'The colony gathers crystal into a pool at all times and fires crystal shard shots at hostile ships. When its mothership comes near, the whole pool is released around the planet to collect.'],
     Juno:    ['✚ Repair station', 'Heals friendly ships within 2 AU, paid from the base\u2019s energy.'],
+    Metropolis: ['💱 Trade hub', 'A densely populated trade world. Its owner (and their allies) can trade ore for crystal and crystal for ore in the Trader Lounge in Bridge Command, and the owner enjoys +25 diplomacy rating with every rival.'],
     Vast:    ['🌀 Wormhole', 'Spawns asteroid clusters beside the planet, with a much higher crystal chance.'],
     Drift:   ['⇠ Vampiric ray', 'Drains energy from hostile ships in range into the base\u2019s pool.'],
     Cinder:  ['⊙ Gravity well', 'Pulls and slows enemies while the shield is up; pushes them away when the shield is down.']
@@ -866,10 +1050,10 @@
 
   // doctrine -> planet preference list, best fit first (first two are the primaries)
   const COLONY_PREF = {
-    gunship:     ['Drift', 'Cinder', 'Frost', 'Ember', 'Juno', 'Vast', 'Verdant'],
-    dreadnought: ['Juno', 'Frost', 'Cinder', 'Drift', 'Ember', 'Verdant', 'Vast'],
-    swarm:       ['Ember', 'Cinder', 'Drift', 'Vast', 'Juno', 'Frost', 'Verdant'],
-    miner:       ['Verdant', 'Frost', 'Vast', 'Ember', 'Juno', 'Drift', 'Cinder']
+    gunship:     ['Drift', 'Cinder', 'Frost', 'Ember', 'Juno', 'Vast', 'Metropolis', 'Verdant'],
+    dreadnought: ['Juno', 'Frost', 'Cinder', 'Drift', 'Ember', 'Verdant', 'Metropolis', 'Vast'],
+    swarm:       ['Ember', 'Cinder', 'Drift', 'Vast', 'Juno', 'Frost', 'Metropolis', 'Verdant'],
+    miner:       ['Verdant', 'Frost', 'Vast', 'Ember', 'Juno', 'Drift', 'Metropolis', 'Cinder']
   };
   const bodyByName = n => BODIES.find(b => b.name === n) || null;
 
@@ -892,7 +1076,8 @@
   /* ---------- planet perks (active while the planet is colonised) ---------- */
   function emberFor(fleet) {
     const e = bodyByName('Ember');
-    return !!(fleet && e && e.colony && e.colony.fleet === fleet);
+    // an ally's Ember counts for the whole alliance
+    return !!(e && e.colony && allyFleets(fleet).includes(e.colony.fleet));
   }
   function fleetIdOf(home) { return home && home.argo ? home.fid : (home && home.f ? home.f.id : ''); }
   function perkMotherOf(c) {
@@ -904,18 +1089,20 @@
   function perkFriendlies(c, out) {
     out = out || SC_B;
     out.length = 0;
-    const pl = playerOfFid(c.fleet);
-    if (pl) {
-      if (pl.ship && pl.ship.hp > 0) out.push({ k: 'ship', o: pl.ship, p: pl });
-      if (pl.mother && pl.mother.hp > 0) out.push({ k: 'argo', o: pl.mother, p: pl });
+    const fl = allyFleets(c.fleet);
+    for (const p of PL) {
+      if (!fl.includes(p.fid)) continue;
+      if (p.ship && p.ship.hp > 0) out.push({ k: 'ship', o: p.ship, p });
+      if (p.mother && p.mother.hp > 0) out.push({ k: 'argo', o: p.mother, p });
     }
-    for (const rv of G.rivals) if (!rv.dead && rv.hp > 0 && rv.f && rv.f.id === c.fleet) out.push({ k: 'rival', o: rv });
-    for (const f of G.foes) if (f.hp > 0 && f.fid === c.fleet && !f.docked) out.push({ k: 'foe', o: f });
+    for (const rv of G.rivals) if (!rv.dead && rv.hp > 0 && rv.f && fl.includes(rv.f.id)) out.push({ k: 'rival', o: rv });
+    for (const f of G.foes) if (f.hp > 0 && fl.includes(f.fid) && !f.docked) out.push({ k: 'foe', o: f });
     return out;
   }
   function colonyNear(c, range) {
-    const m = perkMotherOf(c);
-    return !!(m && m.hp > 0 && dist(m.x, m.y, c.p.x, c.p.y) <= range);
+    const fl = allyFleets(c.fleet);
+    return PL.some(p => fl.includes(p.fid) && p.mother && p.mother.hp > 0 && dist(p.mother.x, p.mother.y, c.p.x, c.p.y) <= range) ||
+      G.rivals.some(rv => !rv.dead && rv.hp > 0 && rv.f && fl.includes(rv.f.id) && dist(rv.x, rv.y, c.p.x, c.p.y) <= range);
   }
   function perkShotsPush(c, o) {
     if (!c.shots) c.shots = [];
@@ -1006,7 +1193,7 @@
     t: 0, wave: 1,
     rivals: [], foes: [], ebullets: [],
     rocks: [], bullets: [], pickups: [], parts: [], pops: [],
-    waveGap: 0, warWarn: 0, shopOwner: null
+    waveGap: 0, warWarn: 0, shopOwner: null, dip: {}, dipR: {}, offers: []
   };
   // everything that belongs to one player reads and writes through the current player (CP)
   for (const k of ['cool', 'invuln', 'shake', 'sunWarn', 'docked', 'canDock', 'motherHold', 'dryFire', 'sunPower',
@@ -1279,7 +1466,7 @@
     const mine = colonyCount(me);
     const counts = {};
     for (const p of BODIES) {
-      if (!p.colony || p.colony.fleet === me) continue;
+      if (!p.colony || p.colony.fleet === me || !hostile(me, p.colony.fleet)) continue;
       counts[p.colony.fleet] = (counts[p.colony.fleet] || 0) + 1;
     }
     let worst = null, wn = 0;
@@ -1303,7 +1490,7 @@
     }
     const pref = (COLONY_PREF[docName(rv)] || COLONY_PREF.gunship).map(bodyByName).filter(Boolean);
     const free = pref.filter(p => !p.colony);
-    const occ = pref.filter(p => p.colony && p.colony.fleet !== rv.f.id);
+    const occ = pref.filter(p => p.colony && hostile(rv.f.id, p.colony.fleet));
     const roll = Math.random() < TUNE.rivalAttackChance;
     if (occ.length && (roll || !free.length)) { rv.colMode = 'attack'; rv.colPlan = occ[0]; }
     else if (free.length) { rv.colMode = 'colonize'; rv.colPlan = free[0]; }
@@ -1608,6 +1795,7 @@
         continue;
       }
       if (!rv.colonizer) rivalTryColonizer(rv);
+      dipOfferTick(rv, dt);
       // planetary balance check, once a minute (and at first sight)
       if (rv.balT === undefined) rv.balT = TUNE.balanceEvery;
       rv.balT -= dt;
@@ -1659,6 +1847,10 @@
         // holding a colonizer with no target: look again every few seconds
         rv.replanT = (rv.replanT || 0) - dt;
         if (rv.replanT <= 0) { rv.replanT = 5; rivalPlanColony(rv); }
+      }
+      // a fleet we have come to peace with is no longer a target: drop the attack
+      if (rv.colPlan && rv.colMode === 'attack' && rv.colPlan.colony && atPeace(rv.f.id, rv.colPlan.colony.fleet)) {
+        rv.balanceT = null; rv.balanceOwner = null; rv.colPlan = null; rv.colMode = null; rv.missionT = 0; rv.replanT = 0;
       }
       if (rv.colPlan && (rv.colonizer || rv.balanceT) && rv.colMode === 'attack') {
         // an attack that drags on is dropped: settle a free planet instead (or just look again)
@@ -1715,16 +1907,19 @@
       if (!rvHold) rv.turret -= dt;
       if (!rvHold && rv.turret <= 0) {
         let pick = null, pd = 900;
+        const rvId = rv.f ? rv.f.id : rv.fid;
         for (const p of PL) {
+          if (!hostile(rvId, p.fid)) continue;
           const ps = p.ship;
           if (ps && ps.hp > 0) { const d0 = dist(rv.x, rv.y, ps.x, ps.y); if (d0 < pd) { pick = ps; pd = d0; } }
         }
         for (const o of G.foes) {
-          if (o.hp <= 0 || o.fid === (rv.f ? rv.f.id : rv.fid)) continue;
+          if (o.hp <= 0 || o.fid === rvId || !hostile(rvId, o.fid)) continue;
           const od = dist(rv.x, rv.y, o.x, o.y);
           if (od < pd * 0.9) { pick = o; pd = od; }
         }
         for (const p of PL) {
+          if (!hostile(rvId, p.fid)) continue;
           const pm = p.mother;
           if (pm && pm.hp > 0) {
             const md = dist(rv.x, rv.y, pm.x, pm.y);
@@ -1734,12 +1929,14 @@
         // rival motherships shell each other when they come near
         for (const o of G.rivals) {
           if (o === rv || o.dead || o.hp <= 0) continue;
+          const oid = o.f ? o.f.id : o.fid;
+          if (!hostile(rvId, oid)) continue;
           const od = dist(rv.x, rv.y, o.x, o.y);
           if (od < 780 && od < pd) { pick = o; pd = od; }
         }
         // hostile colonies are a target too (and always the one she is attacking)
         for (const cp of BODIES) {
-          if (!cp.colony || cp.colony.fleet === rv.f.id) continue;
+          if (!cp.colony || !hostile(rvId, cp.colony.fleet)) continue;
           const cd = dist(rv.x, rv.y, cp.x, cp.y);
           const bias = (rv.colPlan === cp && rv.colMode === 'attack') ? -260 : 0;
           if (cd + bias < pd && cd < 1400) { pick = cp; pd = cd; }
@@ -1748,6 +1945,7 @@
         if (!pick) {
           let mship = null, md2 = 1250;
           for (const p of PL) {
+            if (!hostile(rv.f ? rv.f.id : rv.fid, p.fid)) continue;
             const pm = p.mother;
             if (pm && pm.hp > 0) {
               const md = dist(rv.x, rv.y, pm.x, pm.y);
@@ -1756,6 +1954,7 @@
           }
           for (const o of G.rivals) {
             if (o === rv || o.dead || o.hp <= 0) continue;
+            if (!hostile(rv.f ? rv.f.id : rv.fid, o.f ? o.f.id : o.fid)) continue;
             const od = dist(rv.x, rv.y, o.x, o.y);
             if (od < md2) { mship = o; md2 = od; }
           }
@@ -1862,7 +2061,7 @@
       const cands = [];
       const escortOfPlayer = isPlayerFid(f.fid);
       for (const p of PL) {
-        if (p.fid === f.fid) continue;
+        if (p.fid === f.fid || !hostile(f.fid, p.fid)) continue;
         for (const o of [p.ship, p.mother]) {
           if (!o || o.hp <= 0) continue;
           const od = dist(f.x, f.y, o.x, o.y);
@@ -1871,12 +2070,13 @@
         }
       }
       for (const o of G.foes) {
-        if (o === f || o.hp <= 0 || o.fid === f.fid) continue;
+        if (o === f || o.hp <= 0 || o.fid === f.fid || !hostile(f.fid, o.fid)) continue;
         const od = dist(f.x, f.y, o.x, o.y);
         if (od < 1200) cands.push([o, od]);
       }
       for (const rv of G.rivals) {
         if (rv.dead || rv.hp <= 0 || (rv.f && rv.f.id === f.fid)) continue;
+        if (!hostile(f.fid, rv.f ? rv.f.id : rv.fid)) continue;
         const od = dist(f.x, f.y, rv.x, rv.y);
         if (od < 1300) cands.push([rv, od + 220]); // warships read as bigger threats
       }
@@ -1887,12 +2087,13 @@
       if (!tgt) {
         let ms = null, msd = 900;
         for (const p of PL) {
-          if (p.fid === f.fid || !p.mother || p.mother.hp <= 0) continue;
+          if (p.fid === f.fid || !p.mother || p.mother.hp <= 0 || !hostile(f.fid, p.fid)) continue;
           const d0 = dist(f.x, f.y, p.mother.x, p.mother.y);
           if (d0 < msd) { msd = d0; ms = p.mother; }
         }
         for (const rv of G.rivals) {
           if (rv.dead || rv.hp <= 0 || (rv.f && rv.f.id === f.fid)) continue;
+          if (!hostile(f.fid, rv.f ? rv.f.id : rv.fid)) continue;
           const od = dist(f.x, f.y, rv.x, rv.y);
           if (od < msd) { msd = od; ms = rv; }
         }
@@ -1946,7 +2147,7 @@
       // a ram costs the pilot, not the escort
       for (const p of PL) {
         const s = p.ship;
-        if (p.fid === f.fid || !s || s.hp <= 0 || p.v.invuln > 0 || dist(f.x, f.y, s.x, s.y) >= 22) continue;
+        if (p.fid === f.fid || !s || s.hp <= 0 || p.v.invuln > 0 || !hostile(f.fid, p.fid) || dist(f.x, f.y, s.x, s.y) >= 22) continue;
         withCP(p, () => hitShip(10, (s.x - f.x) / 22, (s.y - f.y) / 22, 280));
         f.hp -= 14;
         break;
@@ -1971,12 +2172,12 @@
     if (m.turret > 0) return;
     let best = null, bd = 760;
     // a rival mothership that is after crystal outranks every other target
-    if (m.crystFoe && !m.crystFoe.dead && m.crystFoe.hp > 0) {
+    if (m.crystFoe && !m.crystFoe.dead && m.crystFoe.hp > 0 && hostile(CP.fid, m.crystFoe.f ? m.crystFoe.f.id : m.crystFoe.fid)) {
       const cd0 = dist(m.crystFoe.x, m.crystFoe.y, m.x, m.y);
       if (cd0 < 1500) { best = m.crystFoe; bd = cd0; }
     }
     for (const f of G.foes) {
-      if (f.fid === CP.fid) continue;
+      if (!hostile(CP.fid, f.fid)) continue;
       const dd = dist(f.x, f.y, m.x, m.y);
       if (dd < bd) { bd = dd; best = f; }
     }
@@ -1984,11 +2185,12 @@
     if (!best) {
       for (const rv of G.rivals) {
         if (rv.dead || rv.hp <= 0) continue;
+        if (!hostile(CP.fid, rv.f ? rv.f.id : rv.fid)) continue;
         const dd0 = dist(rv.x, rv.y, m.x, m.y);
         if (dd0 < 1100 && dd0 < bd) { bd = dd0; best = rv; }
       }
       for (const p of PL) {
-        if (p === CP || !p.mother || p.mother.hp <= 0) continue;
+        if (p === CP || !p.mother || p.mother.hp <= 0 || !hostile(CP.fid, p.fid)) continue;
         const dd0 = dist(p.mother.x, p.mother.y, m.x, m.y);
         if (dd0 < 1100 && dd0 < bd) { bd = dd0; best = p.mother; }
       }
@@ -1996,7 +2198,7 @@
     // hostile colonies outrank rock as well
     if (!best) {
       for (const cp of BODIES) {
-        if (!cp.colony || cp.colony.fleet === CP.fid) continue;
+        if (!cp.colony || !hostile(CP.fid, cp.colony.fleet)) continue;
         const cd0 = dist(m.x, m.y, cp.x, cp.y) - cp.size;
         if (cd0 < 720 && cd0 < bd) { bd = cd0; best = cp; }
       }
@@ -2042,14 +2244,16 @@
       // a round finds the ship or the mothership of any player it did not come from
       if (!gone) {
         for (const p of PL) {
-          if (p.fid === b.src) continue;
+          if (p.fid === b.src || atPeace(b.src, p.fid)) continue;
           const s = p.ship, m = p.mother;
           if (s && s.hp > 0 && p.v.invuln <= 0 && !p.v.docked && dist(b.x, b.y, s.x, s.y) < 15) {
             const dd = Math.hypot(b.vx, b.vy) || 1;
+            dipHit(b.src, p.fid, b.dmg);
             withCP(p, () => hitShip(b.dmg, b.vx / dd, b.vy / dd, 150));
             gone = true; break;
           }
           if (b.src && m && m.hp > 0 && dist(b.x, b.y, m.x, m.y) < 58) {
+            dipHit(b.src, p.fid, b.dmg);
             withCP(p, () => hitArgo(b.dmg, b.x, b.y));
             gone = true; break;
           }
@@ -2057,11 +2261,12 @@
       }
       if (!gone && b.src) {
         for (const f of G.foes) {
-          if (f.hp <= 0 || f.fid === b.src) continue;
+          if (f.hp <= 0 || f.fid === b.src || atPeace(b.src, f.fid)) continue;
           if (dist(b.x, b.y, f.x, f.y) < 16) {
             f.hp -= b.dmg; f.flash = 0.14; f.hpShow = 2.2; gone = true;
             sparks(b.x, b.y, 4, f.rgb || '255,160,120', 130);
-            if (f.hp <= 0) killFoe(f);
+            dipHit(b.src, f.fid, b.dmg);
+            if (f.hp <= 0) { dipKill(b.src, f.fid); killFoe(f); }
             break;
           }
         }
@@ -2069,16 +2274,19 @@
       if (!gone && b.src) {
         for (const p of BODIES) {
           if (!p.colony || p.colony.fleet === b.src) continue;
-          if (dist(b.x, b.y, p.x, p.y) < p.size + 3) { hitColony(p, b.dmg, b.x, b.y); gone = true; break; }
+          if (atPeace(b.src, p.colony.fleet)) continue;
+          if (dist(b.x, b.y, p.x, p.y) < p.size + 3) { dipHit(b.src, p.colony.fleet, b.dmg); hitColony(p, b.dmg, b.x, b.y); gone = true; break; }
         }
       }
       if (!gone && b.src) {
         for (const rv of G.rivals) {
           if (rv.dead || rv.hp <= 0 || (rv.f && rv.f.id === b.src)) continue;
+          if (rv.f && atPeace(b.src, rv.f.id)) continue;
           if (dist(b.x, b.y, rv.x, rv.y) < 66) {
             rv.hp -= b.dmg; rv.flash = 0.12; rv.hpShow = 2.4; gone = true;
+            if (rv.f) dipHit(b.src, rv.f.id, b.dmg);
             sparks(b.x, b.y, 5, rv.rgb, 140);
-            if (rv.hp <= 0) killRival(rv);
+            if (rv.hp <= 0) { if (rv.f) dipKill(b.src, rv.f.id); killRival(rv); }
             break;
           }
         }
@@ -2583,8 +2791,9 @@
     });
     const cycleTab = dir => {
       if (!shopOpen) return;
-      const tabs = ['escort', 'mother', 'colony'];
-      const i = tabs.indexOf(G.shopTab || 'escort');
+      const tabs = ['escort', 'mother', 'colony', 'diplomacy'];
+      if (canTrade(p)) tabs.push('trade');
+      const i = Math.max(0, tabs.indexOf(G.shopTab || 'escort'));
       G.shopTab = tabs[(i + dir + tabs.length) % tabs.length];
       p.shopSel = 0;
       renderShop(p);
@@ -2627,6 +2836,37 @@
   }
 
   /* ---------- update ---------- */
+  /* allied motherships repair each other's ships and hulls when close by */
+  function alliedHeal(dt) {
+    G.allyBeams = [];
+    if (!G.dip) return;
+    const rate = Math.max(0, TUNE.allyHeal) * dt;
+    const range = TUNE.allyHealRange;
+    if (rate <= 0) return;
+    const healers = [], targets = [];
+    for (const p of PL) {
+      if (p.mother && p.mother.hp > 0) { healers.push({ fid: p.fid, o: p.mother, rgb: p.style.rgb }); targets.push({ fid: p.fid, o: p.mother }); }
+      if (p.ship && p.ship.hp > 0) targets.push({ fid: p.fid, o: p.ship });
+    }
+    for (const rv of G.rivals) {
+      if (rv.dead || rv.hp <= 0 || !rv.f) continue;
+      healers.push({ fid: rv.f.id, o: rv, rgb: rv.rgb }); targets.push({ fid: rv.f.id, o: rv });
+    }
+    for (const f of G.foes) if (f.hp > 0) targets.push({ fid: f.fid, o: f });
+    for (const b of BODIES) if (b.colony && b.colony.hp > 0) targets.push({ fid: b.colony.fleet, o: b.colony });
+    for (const h of healers) {
+      for (const t of targets) {
+        if (t.fid === h.fid || !allied(h.fid, t.fid)) continue;
+        const o = t.o, max = o.maxHp || 0;
+        if (!(max > 0) || o.hp >= max) continue;
+        if (dist(h.o.x, h.o.y, o.x, o.y) > range) continue;
+        o.hp = Math.min(max, o.hp + max * rate);
+        o.healing = Math.max(o.healing || 0, 0.25);
+        G.allyBeams.push({ hx: h.o.x, hy: h.o.y, tx: o.x, ty: o.y, rgb: h.rgb || '150,255,210' });
+      }
+    }
+  }
+
   function update(dt) {
     setCP(P1);
     G.t += dt;
@@ -2634,6 +2874,7 @@
     for (const p of PL) { setCP(p); moveMother(dt); }
     setCP(P1);
     updateRivals(dt);
+    alliedHeal(dt);
     updateFoes(dt);
     for (const p of PL) { setCP(p); updateArgoGuns(dt); }
     setCP(P1);
@@ -2787,18 +3028,21 @@
       if (!hit) {
         for (const p of BODIES) {
           if (!p.colony || p.colony.fleet === own) continue;
-          if (dist(b.x, b.y, p.x, p.y) < p.size + 3) { hitColony(p, b.dmg, b.x, b.y); hit = true; break; }
+          if (atPeace(own, p.colony.fleet)) continue;
+          if (dist(b.x, b.y, p.x, p.y) < p.size + 3) { dipHit(own, p.colony.fleet, b.dmg); hitColony(p, b.dmg, b.x, b.y); hit = true; break; }
         }
       }
-      // rival escorts and rival motherships take the same rounds
+      // rival escorts and rival motherships take the same rounds (unless at peace)
       if (!hit) {
         for (const f of G.foes) {
           if (f.hp <= 0 || f.fid === own) continue;
+          if (atPeace(own, f.fid)) continue;
           if ((b.x - f.x) ** 2 + (b.y - f.y) ** 2 < 361) {
             f.hp -= b.dmg; f.flash = 0.14; f.hpShow = 2.2; hit = true;
             snd('impact', Math.min(1, b.dmg / 9.4));
             sparks(b.x, b.y, 5, f.home ? f.home.rgb : '255,160,120', 150);
-            if (f.hp <= 0) killFoe(f);
+            dipHit(b.src, f.fid, b.dmg);
+            if (f.hp <= 0) { dipKill(b.src, f.fid); killFoe(f); }
             break;
           }
         }
@@ -2806,9 +3050,10 @@
       // the other player's ship and mothership take them too
       if (!hit) {
         for (const p of PL) {
-          if (p.fid === own) continue;
+          if (p.fid === own || atPeace(own, p.fid)) continue;
           const s2 = p.ship, m2 = p.mother, bsp = Math.hypot(b.vx, b.vy) || 1;
           if (s2 && s2.hp > 0 && p.v.invuln <= 0 && !p.v.docked && dist(b.x, b.y, s2.x, s2.y) < 15) {
+            dipHit(own, p.fid, b.dmg);
             withCP(p, () => hitShip(b.dmg, b.vx / bsp, b.vy / bsp, 150));
             hit = true; break;
           }
@@ -2821,11 +3066,13 @@
       if (!hit) {
         for (const rv of G.rivals) {
           if (rv.dead || rv.hp <= 0) continue;
+          if (rv.f && atPeace(own, rv.f.id)) continue;
           if (dist(b.x, b.y, rv.x, rv.y) < 66) {
             rv.hp -= b.dmg; rv.flash = 0.12; rv.hpShow = 2.4; hit = true;
+            if (rv.f) dipHit(own, rv.f.id, b.dmg);
             snd('impact', Math.min(1, b.dmg / 9.4));
             sparks(b.x, b.y, 6, rv.rgb, 170);
-            if (rv.hp <= 0) killRival(rv);
+            if (rv.hp <= 0) { if (rv.f) dipKill(own, rv.f.id); killRival(rv); }
             break;
           }
         }
@@ -3044,13 +3291,14 @@
   function colonyShips(c, scratch) {
     const out = scratch || SC_A;
     out.length = 0;
+    // only fleets this colony is hostile to are targets: allies and truces are left alone
     for (const p of PL) {
-      if (p.fid === c.fleet) continue;
+      if (!hostile(c.fleet, p.fid)) continue;
       if (p.ship && p.ship.hp > 0) out.push({ k: 'ship', o: p.ship, p });
       if (p.mother && p.mother.hp > 0) out.push({ k: 'argo', o: p.mother, p });
     }
-    for (const rv of G.rivals) if (!rv.dead && rv.hp > 0 && rv.f.id !== c.fleet) out.push({ k: 'rival', o: rv });
-    for (const f of G.foes) if (f.hp > 0 && f.fid !== c.fleet) out.push({ k: 'foe', o: f });
+    for (const rv of G.rivals) if (!rv.dead && rv.hp > 0 && hostile(c.fleet, rv.f.id)) out.push({ k: 'rival', o: rv });
+    for (const f of G.foes) if (f.hp > 0 && hostile(c.fleet, f.fid)) out.push({ k: 'foe', o: f });
     return out;
   }
 
@@ -3449,11 +3697,10 @@
     // planets and the sun sit in a background layer: ships never collide with them.
     // The sun only burns once a ship reaches its core, and it burns every hull alike.
     const br = SUN_R * TUNE.sunRange;
-    const dps = 34 * dt;
-    const burn = (o, kind, p) => {
+    const burn = (o, kind, p, rate) => {
       if (!o || o.hp <= 0 || o.dead) return;
       if (dist(0, 0, o.x, o.y) >= br) return;
-      o.hp -= dps;
+      o.hp -= Math.max(0, rate) * dt;
       o.flash = Math.max(o.flash || 0, 0.12); o.hpShow = 2.2;
       if (kind === 'ship') {
         withCP(p, () => {
@@ -3469,9 +3716,9 @@
         if (o.hp <= 0) killFoe(o);
       }
     };
-    for (const p of PL) { burn(p.ship, 'ship', p); burn(p.mother, 'argo', p); }
-    for (const rv of G.rivals) burn(rv, 'rival');
-    for (const f of G.foes) { if (!f.docked) burn(f, 'foe'); }
+    for (const p of PL) { burn(p.ship, 'ship', p, TUNE.sunDmgPlayer); burn(p.mother, 'argo', p, TUNE.sunDmgArgo); }
+    for (const rv of G.rivals) burn(rv, 'rival', null, TUNE.sunDmgRival);
+    for (const f of G.foes) burn(f, 'foe', null, TUNE.sunDmgEscort);
   }
 
   function collideAll(dt) {
@@ -3824,6 +4071,23 @@
     sh.addColorStop(1, 'rgba(0,0,0,0.82)');
     ctx.fillStyle = sh;
     ctx.beginPath(); ctx.arc(0, 0, p.size, 0, TAU); ctx.fill();
+
+    // Metropolis: a dense web of city lights over the night side
+    if (p.name === 'Metropolis') {
+      ctx.save();
+      ctx.beginPath(); ctx.arc(0, 0, p.size * 0.97, 0, TAU); ctx.clip();
+      for (let i = 0; i < 34; i++) {
+        const a = i * 2.399 + 0.7, rr = p.size * (0.12 + ((i * 37) % 17) / 20);
+        const lx = Math.cos(a) * rr, ly = Math.sin(a) * rr;
+        const night = -(lx * Math.cos(sunAng) + ly * Math.sin(sunAng)) / (p.size || 1);
+        if (night < -0.2) continue;
+        const blink = 0.55 + 0.45 * Math.abs(Math.sin(t * 1.4 + i * 1.7));
+        ctx.fillStyle = 'rgba(255,220,140,' + (blink * (0.4 + 0.55 * Math.max(0, night))).toFixed(2) + ')';
+        ctx.beginPath(); ctx.arc(lx, ly, Math.max(1.4, p.size * 0.022), 0, TAU); ctx.fill();
+      }
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    }
 
     // rim light
     ctx.strokeStyle = 'rgba(255,240,210,0.30)';
@@ -5066,6 +5330,9 @@
     ctx.globalAlpha = 1;
     drawFx();
 
+    // repair beams from allied motherships that are healing another fleet
+    if (TUNE.allyRepairBeams !== false) for (const b of G.allyBeams || []) repairBeam(b.hx, b.hy, b.tx, b.ty, b.rgb, 0.9);
+
     // ships: every player's, each tinted in its fleet colour
     const viewerP = CP;
     for (const pp of PL) {
@@ -5330,6 +5597,18 @@
           break;
         case 'Verdant': ring(30, 34, 17); dot(52, 12, 5); break;
         case 'Juno': ring(32, 32, 13); line(5, 32, 59, 32); break;
+        case 'Metropolis': { // three-pointed star
+          const R = 26, r = R * 0.44, cx = 32, cy = 33;
+          ctx.beginPath();
+          for (let i = 0; i < 6; i++) {
+            const a = -Math.PI / 2 + i * Math.PI / 3, rr = i % 2 ? r : R;
+            const px2 = cx + Math.cos(a) * rr, py2 = cy + Math.sin(a) * rr;
+            if (i) ctx.lineTo(px2, py2); else ctx.moveTo(px2, py2);
+          }
+          ctx.closePath(); ctx.stroke();
+          dot(cx, cy, 4);
+          break;
+        }
         case 'Frost':
           ctx.beginPath(); ctx.moveTo(32, 6); ctx.lineTo(58, 32); ctx.lineTo(32, 58); ctx.lineTo(6, 32); ctx.closePath(); ctx.stroke();
           break;
@@ -5707,7 +5986,7 @@
     if (!mine.length) {
       const none = document.createElement('div');
       none.className = 'udesc'; none.style.cssText = 'margin:6px 2px;font-size:12px';
-      none.textContent = 'You have no colonies yet — buy a Colonizer under Mothership and fly ' + CP.style.name + ' to a free planet.';
+      none.textContent = 'You have no colonies yet — buy a Colonizer in the Engineering Bay and fly ' + CP.style.name + ' to a free planet.';
       list.appendChild(none);
       return;
     }
@@ -5801,18 +6080,251 @@
     try { renderShopBody(p); } finally { setCP(keep); }
   }
 
+  /* ---------- diplomacy tab: one row per other fleet ---------- */
+  const DIP_AMOUNTS = [10, 25, 50, 100, 250, 500, 1000];
+
+  function renderDiplomacyShop(list, p) {
+    const me = p.fid || 'argo';
+    if (!DIP_IDS.includes(me)) p.fid = me; // fallback
+    const amt0 = Math.max(1, Math.round(p.dipAmt || 100));
+
+    const note = document.createElement('div');
+    note.className = 'udesc';
+    note.style.cssText = 'margin:0 2px 10px;font-size:11.5px;line-height:1.5';
+    note.innerHTML = 'Diplomacy from the bridge of ' + p.style.name + '. <b>Peace</b>: neither fleet\u2019s rounds can hit the other\u2019s ships. <b>Alliance</b>: peace, planet perks are shared, and motherships repair each other\u2019s ships and hulls. The <b>rating</b> (\u2212100 to +100) rises with gifts and agreements and falls with every shot fired; rivals weigh it when answering.';
+    list.appendChild(note);
+
+    // one selectable row per controller action (A presses the row's button)
+    const headRow = (html, col) => {
+      const row = document.createElement('div');
+      row.className = 'urow diphead';
+      row.style.cssText = 'border-color:transparent;background:rgba(255,255,255,.012);padding:7px 10px';
+      row.innerHTML = '<div class="uico" style="color:' + (col || '#9fd8ff') + '">' + (html.icon || '▣') + '</div>' +
+        '<div class="umeta"><div class="uname" style="color:' + (col || '#9fd8ff') + '">' + html.name + '</div>' +
+        (html.sub ? '<div class="udesc">' + html.sub + '</div>' : '') + '</div>';
+      list.appendChild(row);
+      return row;
+    };
+    const actRow = (icon, col, title, sub, label, fn, disabled) => {
+      const row = document.createElement('div');
+      row.className = 'urow';
+      row.innerHTML = '<div class="uico" style="color:' + col + '">' + icon + '</div>' +
+        '<div class="umeta"><div class="uname" style="color:' + col + '">' + title + '</div>' +
+        (sub ? '<div class="udesc">' + sub + '</div>' : '') + '</div>';
+      const btn = document.createElement('button');
+      btn.className = 'buy'; btn.textContent = label;
+      if (disabled) btn.disabled = true;
+      btn.addEventListener('click', fn);
+      row.appendChild(btn);
+      list.appendChild(row);
+      return { row, btn };
+    };
+
+    // ---- offers waiting for this player's answer ----
+    const mine = (G.offers || []).filter(o => o.to === me);
+    if (mine.length) {
+      const oh = document.createElement('div');
+      oh.className = 'udesc';
+      oh.style.cssText = 'margin:0 2px 8px;font-weight:700;color:#ffd98a';
+      oh.textContent = 'OFFERS TO YOU';
+      list.appendChild(oh);
+      mine.forEach(o => {
+        const fr = DIP_FLEET(o.from);
+        const nm = fr ? fr.name : o.from;
+        const col = fr ? fr.col : '#fff';
+        headRow({ icon: '\u2709', name: nm + ' <span style="color:#ffd98a;font-size:11px;font-weight:700">' +
+            (o.want === 'ally' ? '\ud83e\udd1d PROPOSES AN ALLIANCE' : '\ud83d\udd4a OFFERS A TRUCE') + '</span>',
+            sub: 'Rating ' + fmtRating(rating(me, o.from)) }, col);
+        actRow('\u2714', '#8ff0b0', 'Accept ' + (o.want === 'ally' ? 'alliance' : 'truce') + ' from ' + nm,
+          'Forms the agreement straight away', 'Accept', () => {
+            clearOffers(o.from, me);
+            setRelation(o.from, me, o.want);
+            addRating(o.from, me, o.want === 'ally' ? TUNE.dipAcceptOfferAlly : TUNE.dipAcceptOfferTruce);
+            toast(o.want === 'ally' ? 'Alliance formed with ' + nm : 'Truce agreed with ' + nm);
+            snd('buy', 1); persist(); renderAllShops();
+          });
+        actRow('\u2716', '#ff9c9c', 'Reject ' + nm + '\u2019s offer', 'Slightly lowers the rating', 'Reject', () => {
+            clearOffers(o.from, me);
+            addRating(o.from, me, -TUNE.dipRejectOffer);
+            toast(nm + ' is turned away');
+            snd('deny', 0.4); persist(); renderAllShops();
+          });
+      });
+      const sp = document.createElement('div'); sp.style.height = '6px'; list.appendChild(sp);
+    }
+
+    const ids = DIP_IDS.filter(id => id !== me && (id === 'argo' ? !!playerOfFid('argo') : id === 'green' ? !!PL[1] : !!rivalOfFleet(id)));
+    ids.forEach(id => {
+      const f = DIP_FLEET(id);
+      if (!f) return;
+      const rel = relation(me, id);
+      const badge = rel === 'ally' ? '🤝 ALLIED' : rel === 'peace' ? '🕊 AT PEACE' : '⚔ AT WAR';
+      const badgeCol = rel === 'ally' ? '#8ff0b0' : rel === 'peace' ? '#9fd8ff' : '#ff9c9c';
+      headRow({ icon: '▣',
+        name: f.name + ' <span style="color:' + badgeCol + ';font-size:11px;font-weight:700">' + badge + '</span>',
+        sub: (f.rival ? 'Rival fleet' : 'Player fleet') + ' \u00b7 strength ' + Math.round(fleetPower(id)) +
+             ' \u00b7 rating ' + fmtRating(rating(me, id)) }, f.col);
+
+      const recipient = id === 'argo' ? P1.store : id === 'green' ? (PL[1] ? PL[1].store : null) : rivalOfFleet(id);
+
+      // amount: cycles through presets with the button
+      const ai = DIP_AMOUNTS.findIndex(v => v >= amt0);
+      const cur = ai >= 0 ? DIP_AMOUNTS[ai] : amt0;
+      p.dipAmt = cur;
+      actRow('◈', '#ffd98a', 'Amount: ◈ ' + cur, 'Amount sent by Send ore / Send crystal \u00b7 Step',
+        'Step \u25b8', () => {
+          const i = DIP_AMOUNTS.indexOf(p.dipAmt || 100);
+          p.dipAmt = DIP_AMOUNTS[(i + 1 + DIP_AMOUNTS.length) % DIP_AMOUNTS.length];
+          renderAllShops(); applyShopSel(p);
+        });
+
+      actRow('\u27a4', '#7ef0c4', 'Send ore to ' + f.name, '◈ ' + cur + ' ore from your bank', 'Send ore', () => {
+        const amt = Math.max(1, Math.floor(+((p.dipAmt || 100)) || 0));
+        if (save.ore < amt) { toast('Not enough ore'); snd('deny', 0.4); return; }
+        save.ore -= amt;
+        if (recipient) recipient.ore += amt;
+        addRating(me, id, Math.min(TUNE.dipOreGain, amt / TUNE.dipOrePer));
+        setOreUI(); persist(); renderAllShops(); snd('buy', 0.7);
+        toast('Sent ' + amt + ' ore to ' + f.name);
+      });
+
+      actRow('\u2756', '#9fe8ff', 'Send crystal to ' + f.name, '❖ ' + cur + ' crystal from your bank', 'Send crystal', () => {
+        const amt = Math.max(1, Math.floor(+((p.dipAmt || 100)) || 0));
+        if ((save.crystal || 0) < amt) { toast('Not enough crystal'); snd('deny', 0.4); return; }
+        save.crystal = (save.crystal || 0) - amt;
+        if (recipient) recipient.crystal = (recipient.crystal || 0) + amt;
+        addRating(me, id, Math.min(TUNE.dipCrystalGain, amt / TUNE.dipCrystalPer));
+        setOreUI(); persist(); renderAllShops(); snd('buy', 0.7);
+        toast('Sent ' + amt + ' crystal to ' + f.name);
+      });
+
+      if (rel === 'war') {
+        actRow('🕊', '#9fd8ff', 'Negotiate peace with ' + f.name,
+          'A rival agrees when you are not clearly weaker than her', 'Negotiate', () => {
+          if (negotiate(me, id, 'peace')) { setRelation(me, id, 'peace'); addRating(me, id, TUNE.dipTruceGain); clearOffers(id, me); toast(f.name + ' agrees to a truce'); snd('buy', 0.8); }
+          else { addRating(me, id, -TUNE.dipRefuseTruce); toast(f.name + ' refuses a truce'); snd('deny', 0.4); }
+          persist(); renderAllShops();
+        });
+      }
+      if (rel === 'peace') {
+        actRow('🤝', '#8ff0b0', 'Negotiate alliance with ' + f.name,
+          'Alliance shares perks and repairs between your fleets', 'Negotiate', () => {
+          if (negotiate(me, id, 'ally')) { setRelation(me, id, 'ally'); addRating(me, id, TUNE.dipAllyGain); clearOffers(id, me); toast('Alliance formed with ' + f.name); snd('buy', 1); }
+          else { addRating(me, id, -TUNE.dipDeclineAlly); toast(f.name + ' declines an alliance'); snd('deny', 0.4); }
+          persist(); renderAllShops();
+        });
+      }
+      if (rel !== 'war') {
+        actRow('⚔', '#ff9c9c', 'Declare war on ' + f.name, 'Ends peace/alliance and lowers the rating',
+          'Declare war', () => {
+          setRelation(me, id, 'war'); addRating(me, id, -TUNE.dipDeclareWar); clearOffers(id, me); toast('War declared on ' + f.name); snd('deny', 0.5);
+          persist(); renderAllShops();
+        });
+      }
+    });
+
+    const oreEl = document.getElementById('shopOre' + (p.id ? '2' : ''));
+    if (oreEl) oreEl.textContent = '◈ ' + Math.round(save.ore);
+    applyShopSel(p);
+  }
+
+  /* ---------- Trader Lounge: only open to Metropolis' owner and their allies ---------- */
+  function canTrade(p) {
+    const me = (p && p.fid) || 'argo';
+    const mo = metroOwnerFid();
+    return !!mo && allyFleets(me).includes(mo);
+  }
+  const TRADE_AMOUNTS = [1, 2, 5, 10, 25, 50, 100];
+  function renderTradeShop(list, p) {
+    const save = p.store;
+    const rateOC = Math.max(1, Math.round(TUNE.tradeOreForCrystal)); // ore per crystal bought
+    const rateCO = Math.max(1, Math.round(TUNE.tradeCrystalForOre)); // ore per crystal sold
+    const mo = metroOwnerFid();
+    const owner = DIP_FLEET(mo);
+    const ownName = owner ? owner.name : mo;
+
+    const note = document.createElement('div');
+    note.className = 'udesc';
+    note.style.cssText = 'margin:0 2px 10px;font-size:11.5px;line-height:1.5';
+    note.innerHTML = '💱 <b>Trader Lounge</b> aboard ' + CP.style.name + '. Metropolis is ' +
+      (mo === ((p && p.fid) || 'argo') ? 'yours' : 'held by your ally ' + ownName) +
+      ', so its brokers open their books to you. Today\u2019s rate: <b>◈ ' + rateOC + ' ore \u2192 ❖ 1 crystal</b> and <b>❖ 1 crystal \u2192 ◈ ' + rateCO + ' ore</b>.';
+    list.appendChild(note);
+
+    const actRow = (icon, col, title, sub, label, fn, disabled) => {
+      const row = document.createElement('div');
+      row.className = 'urow';
+      row.innerHTML = '<div class="uico" style="color:' + col + '">' + icon + '</div>' +
+        '<div class="umeta"><div class="uname" style="color:' + col + '">' + title + '</div>' +
+        (sub ? '<div class="udesc">' + sub + '</div>' : '') + '</div>';
+      const btn = document.createElement('button');
+      btn.className = 'buy'; btn.textContent = label;
+      if (disabled) btn.disabled = true;
+      btn.addEventListener('click', fn);
+      row.appendChild(btn);
+      list.appendChild(row);
+      return { row, btn };
+    };
+
+    const presets = TRADE_AMOUNTS;
+    let amt = Math.round(p.tradeAmt || 10);
+    if (!presets.includes(amt)) amt = presets.reduce((a, b) => Math.abs(b - amt) < Math.abs(a - amt) ? b : a, presets[0]);
+    p.tradeAmt = amt;
+
+    actRow('❖', '#ffd98a', 'Amount: ❖ ' + amt + ' crystal', 'Crystal traded per deal \u00b7 Step cycles 1 \u2192 100',
+      'Step \u25b8', () => {
+        const i = presets.indexOf(p.tradeAmt || 10);
+        p.tradeAmt = presets[(i + 1) % presets.length];
+        renderAllShops(); applyShopSel(p);
+      });
+
+    const oreNeed = amt * rateOC;
+    actRow('◈\u2192❖', '#7ef0c4', 'Trade ore for crystal',
+      '◈ ' + oreNeed + ' ore \u2192 ❖ ' + amt + ' crystal (have ◈ ' + Math.round(save.ore) + ', ❖ ' + Math.round(save.crystal || 0) + ')',
+      'Buy ❖', () => {
+        if (save.ore < oreNeed) { toast('Not enough ore'); snd('deny', 0.4); return; }
+        save.ore -= oreNeed;
+        save.crystal = (save.crystal || 0) + amt;
+        setOreUI(); persist(); renderAllShops(); snd('buy', 0.8);
+        toast('Traded ' + oreNeed + ' ore for ' + amt + ' crystal');
+      }, save.ore < oreNeed);
+
+    const oreGain = amt * rateCO;
+    actRow('❖\u2192◈', '#9fe8ff', 'Trade crystal for ore',
+      '❖ ' + amt + ' crystal \u2192 ◈ ' + oreGain + ' ore (have ❖ ' + Math.round(save.crystal || 0) + ')',
+      'Sell ❖', () => {
+        if ((save.crystal || 0) < amt) { toast('Not enough crystal'); snd('deny', 0.4); return; }
+        save.crystal = (save.crystal || 0) - amt;
+        save.ore += oreGain;
+        setOreUI(); persist(); renderAllShops(); snd('buy', 0.8);
+        toast('Traded ' + amt + ' crystal for ' + oreGain + ' ore');
+      }, (save.crystal || 0) < amt);
+
+    const oreEl = document.getElementById('shopOre' + (p.id ? '2' : ''));
+    if (oreEl) oreEl.textContent = '◈ ' + Math.round(save.ore);
+    applyShopSel(p);
+  }
+
   function renderShopBody(p) {
     const sfx = p && p.id ? '2' : '';
     const el = id => document.getElementById(id + sfx);
     const list = el('upList');
-    const tab = G.shopTab || 'escort';
+    const tradeOk = canTrade(p);
+    let tab = G.shopTab || 'escort';
+    if (tab === 'trade' && !tradeOk) tab = 'escort';
     el('tabEscort').classList.toggle('on', tab === 'escort');
     el('tabMother').classList.toggle('on', tab === 'mother');
     const tabCol = el('tabColony');
     if (tabCol) tabCol.classList.toggle('on', tab === 'colony');
+    const tabDip = el('tabDiplomacy');
+    if (tabDip) tabDip.classList.toggle('on', tab === 'diplomacy');
+    const tabT = el('tabTrade');
+    if (tabT) { tabT.style.display = tradeOk ? '' : 'none'; tabT.classList.toggle('on', tab === 'trade'); }
     list.innerHTML = '';
 
     if (tab === 'colony') { renderColonyShop(list); return; }
+    if (tab === 'diplomacy') { renderDiplomacyShop(list, p); return; }
+    if (tab === 'trade') { renderTradeShop(list, p); return; }
 
     const mother = tab === 'mother';
     const defs = mother ? MUPGRADES : UPGRADES;
@@ -5938,7 +6450,8 @@
   /* controller / keyboard selection of upgrade rows (A buys) */
   function shopRows(p) {
     const list = document.getElementById(p && p.id ? 'upList2' : 'upList');
-    return list ? [...list.querySelectorAll('.urow')] : [];
+    if (!list) return [];
+    return [...list.querySelectorAll('.urow')].filter(r => !r.classList.contains('diphead'));
   }
   function applyShopSel(p) {
     p = p || CP;
@@ -6032,7 +6545,43 @@
       ['crystalGrow', 'Crystal growth per level ×', 0.05]
     ]},
     { title: 'Sun', items: [
-      ['sunRange', 'Burn radius (× sun radius)', 0.01]
+      ['sunRange', 'Burn radius (× sun radius)', 0.01],
+      ['sunDmgPlayer', 'Player ship: sun damage per second', 1],
+      ['sunDmgArgo', 'Mothership (player): sun damage per second', 1],
+      ['sunDmgRival', 'Rival mothership: sun damage per second', 1],
+      ['sunDmgEscort', 'Escort ships: sun damage per second', 1]
+    ]},
+    { title: 'Diplomacy', items: [
+      ['allyHeal', 'Allied mothership repair: hull fraction per second', 0.01],
+      ['allyHealRange', 'Allied mothership repair range', 50],
+      ['allyRepairBeams', 'Show repair beams between allied motherships and ships they heal', true],
+      ['dipHitBase', 'Rating lost: base per hit', 0.01],
+      ['dipHitPerDmg', 'Rating lost: per point of damage', 0.001],
+      ['dipHitMax', 'Rating lost: max per hit', 0.1],
+      ['dipKill', 'Rating lost: destroying a ship', 1],
+      ['dipOreGain', 'Rating gained: max for sending ore', 1],
+      ['dipOrePer', 'Ore per 1 rating point', 5],
+      ['dipCrystalGain', 'Rating gained: max for sending crystal', 1],
+      ['dipCrystalPer', 'Crystal per 1 rating point', 1],
+      ['dipTruceGain', 'Rating gained: truce agreed', 1],
+      ['dipAllyGain', 'Rating gained: alliance formed', 1],
+      ['dipRefuseTruce', 'Rating lost: truce refused', 1],
+      ['dipDeclineAlly', 'Rating lost: alliance declined', 1],
+      ['dipDeclareWar', 'Rating lost: declaring war', 1],
+      ['dipAcceptOfferTruce', 'Rating gained: accepting a truce offer', 1],
+      ['dipAcceptOfferAlly', 'Rating gained: accepting an alliance offer', 1],
+      ['dipRejectOffer', 'Rating lost: rejecting an offer', 1],
+      ['dipSendTruceAt', 'Rival sends a truce offer at rating', 1],
+      ['dipSendAllyAt', 'Rival proposes an alliance at rating', 1],
+      ['dipDropAllyAt', 'Allied rival breaks the alliance below rating -', 1],
+      ['dipPeaceMin', 'Rival refuses a truce below rating', 1],
+      ['dipPeacePower', 'Rival accepts a truce at strength ratio', 0.05],
+      ['dipPeaceRating', 'Rival accepts a truce at rating (weaker)', 1],
+      ['dipPeaceRatingPower', '  … and strength ratio', 0.05],
+      ['dipAllyMin', 'Rival refuses an alliance below rating', 1],
+      ['dipAllyPower', 'Rival accepts an alliance at strength ratio', 0.05],
+      ['dipAllyHighRating', 'Rival accepts an alliance at rating (weaker)', 1],
+      ['dipAllyHighPower', '  … and strength ratio', 0.05]
     ]},
     { title: 'Planet perks', items: [
       ['emberBonus', 'Ember reactor core: bonus solar levels', 1],
@@ -6076,6 +6625,11 @@
       ['colonyBeamLvlDps', 'Defence beam DPS per level', 1], ['colonyBeamDurLvl', 'Defence beam burst per level (s)', 0.01],
       ['colonyRepairLvl', 'Repair station HP/s per level', 1],
       ['colonyRamDamage', 'Ramming damage ×', 0.05], ['rivalAttackChance', 'Rival attack vs colonize chance', 0.05], ['balanceEvery', 'Planetary balance check every (s)', 5]
+    ]},
+    { title: 'Trader Lounge (Metropolis)', items: [
+      ['tradeOreForCrystal', 'Ore paid for 1 crystal', 1],
+      ['tradeCrystalForOre', 'Ore received for 1 crystal', 1],
+      ['metroRatingBonus', 'Rating bonus with all rivals while owned', 1]
     ]},
     { title: 'Controls', items: [
       ['inputMode', 'Input device', 1, [['mobile', 'Mobile touch'], ['controller', 'Xbox controller']]],
@@ -6342,10 +6896,14 @@
   document.getElementById('tabEscort').addEventListener('click', () => { P1.v.shopTab = 'escort'; P1.shopSel = 0; renderShop(P1); });
   document.getElementById('tabMother').addEventListener('click', () => { P1.v.shopTab = 'mother'; P1.shopSel = 0; renderShop(P1); });
   document.getElementById('tabColony').addEventListener('click', () => { P1.v.shopTab = 'colony'; P1.shopSel = 0; renderShop(P1); });
+  document.getElementById('tabDiplomacy').addEventListener('click', () => { P1.v.shopTab = 'diplomacy'; P1.shopSel = 0; renderShop(P1); });
+  document.getElementById('tabTrade').addEventListener('click', () => { P1.v.shopTab = 'trade'; P1.shopSel = 0; renderShop(P1); });
   document.getElementById('closeShop2').addEventListener('click', () => { const p2 = PL[1]; if (p2) { setCP(p2); undock(p2); } });
   document.getElementById('tabEscort2').addEventListener('click', () => { const p2 = PL[1]; if (p2) { p2.v.shopTab = 'escort'; p2.shopSel = 0; renderShop(p2); } });
   document.getElementById('tabMother2').addEventListener('click', () => { const p2 = PL[1]; if (p2) { p2.v.shopTab = 'mother'; p2.shopSel = 0; renderShop(p2); } });
   document.getElementById('tabColony2').addEventListener('click', () => { const p2 = PL[1]; if (p2) { p2.v.shopTab = 'colony'; p2.shopSel = 0; renderShop(p2); } });
+  document.getElementById('tabDiplomacy2').addEventListener('click', () => { const p2 = PL[1]; if (p2) { p2.v.shopTab = 'diplomacy'; p2.shopSel = 0; renderShop(p2); } });
+  document.getElementById('tabTrade2').addEventListener('click', () => { const p2 = PL[1]; if (p2) { p2.v.shopTab = 'trade'; p2.shopSel = 0; renderShop(p2); } });
 
   /* The player is rescued, not reset: ore, crystal, colonies, escorts and every
      fitting stay. Time passed while the ship was repaired, so the rival fleets
@@ -6514,6 +7072,9 @@
         if (typeof d.escorts === 'number') save.escorts = clamp(Math.floor(d.escorts), 0, 4);
         if (typeof d.colonizer === 'number') save.colonizer = d.colonizer > 0 ? 1 : 0;
         if (d.tune) applyTuneFile(d.tune);
+        if (d.dip && typeof d.dip === 'object') G.dip = d.dip;
+        if (d.dipR && typeof d.dipR === 'object') G.dipR = d.dipR;
+        if (Array.isArray(d.offers)) G.offers = d.offers;
         if (d.mup && typeof d.mup === 'object') {
           MUPGRADES.forEach(u => {
             if (typeof d.mup[u.id] === 'number') save.mup[u.id] = clamp(Math.floor(d.mup[u.id]), 0, u.max);
@@ -6896,7 +7457,7 @@
       document.body.appendChild(b);
     }
     // controller prompts: the buttons double as on-screen hints
-    for (const [id, txt] of [['dockBtn', '(X) Dock &amp; upgrade'], ['dockBtn2', '(X) Dock &amp; upgrade']]) document.getElementById(id).innerHTML = txt;
+    for (const [id, txt] of [['dockBtn', '(X) Bridge Command'], ['dockBtn2', '(X) Dock &amp; upgrade']]) document.getElementById(id).innerHTML = txt;
     const c1 = document.getElementById('colonizeBtn'), c2 = document.getElementById('colonizeBtn2');
     c1.innerHTML = '(Y) Colonize <span id="colonizeName"></span>';
     c2.innerHTML = '(Y) Colonize <span id="colonizeName2"></span>';
