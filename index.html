@@ -65,6 +65,33 @@
   #fireBtn.empty { opacity: .38; }
   #fireBtn.btap-hidden { display: none; }
 
+  /* ---- compact Bridge Command ---- */
+  #shop .panel.tight .udesc, #shop2 .panel.tight .udesc,
+  #shop .panel.tight .sub, #shop2 .panel.tight .sub { display: none; }
+  #shop .panel.tight, #shop2 .panel.tight { padding: 8px 10px; }
+  #shop .panel.tight .urow, #shop2 .panel.tight .urow { padding: 0 6px; gap: 6px; margin-bottom: 0; border-radius: 8px; }
+  #shop .panel.tight .urow.diphead, #shop2 .panel.tight .urow.diphead { padding: 2px 6px !important; }
+  #shop .panel.tight .uico, #shop2 .panel.tight .uico { width: 17px; height: 17px; flex-basis: 17px; font-size: 10px; border-radius: 5px; }
+  #shop .panel.tight .uname, #shop2 .panel.tight .uname { font-size: 10.5px; line-height: 1.2; }
+  #shop .panel.tight .buy, #shop2 .panel.tight .buy { padding: 5px 7px; font-size: 10px; min-width: 44px; border-radius: 7px; line-height: 1.15; }
+  #shop .panel.tight .tabs, #shop2 .panel.tight .tabs { gap: 3px; margin-bottom: 4px; }
+  #shop .panel.tight .tab, #shop2 .panel.tight .tab { font-size: 10px; padding: 6px 3px; border-radius: 8px; letter-spacing: 0; line-height: 1.15; }
+  #shop .panel.tight .footrow .btn, #shop2 .panel.tight .footrow .btn { padding: 9px 5px; font-size: 11.5px; }
+  #shop .panel.tight .footrow, #shop2 .panel.tight .footrow { margin-top: 4px; }
+  #shop .panel.tight h2, #shop2 .panel.tight h2 { font-size: 13px; }
+  #shop .panel, #shop2 .panel { padding: 10px 12px; max-height: 94vh; border-radius: 16px; }
+  #shop .panel h2, #shop2 .panel h2 { font-size: 15px; margin-bottom: 1px; }
+  #shop .panel .sub, #shop2 .panel .sub { font-size: 10.5px; margin-bottom: 6px; line-height: 1.3; }
+  #shop .tabs, #shop2 .tabs { gap: 5px; margin-bottom: 6px; }
+  #shop .tab, #shop2 .tab { font-size: 11px; padding: 6px 5px; border-radius: 9px; }
+  #shop .urow, #shop2 .urow { gap: 8px; padding: 5px 7px; border-radius: 10px; margin-bottom: 4px; }
+  #shop .uico, #shop2 .uico { width: 26px; height: 26px; flex-basis: 26px; font-size: 13px; border-radius: 8px; }
+  #shop .uname, #shop2 .uname { font-size: 12px; }
+  #shop .udesc, #shop2 .udesc { font-size: 10px; line-height: 1.25; margin-bottom: 5px; }
+  #shop .buy, #shop2 .buy { font-size: 11px; padding: 6px 8px; min-width: 50px; border-radius: 8px; }
+  #shop .pips, #shop2 .pips { margin-top: 3px; }
+  #shop .footrow, #shop2 .footrow { margin-top: 8px; }
+  #shop .footrow .btn, #shop2 .footrow .btn { padding: 8px; font-size: 12.5px; }
   .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
   .tab {
     flex: 1 1 26%; appearance: none; cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 700;
@@ -435,6 +462,7 @@
 
   /* ---------- sound: tiny soft synth, every hit pitch-randomised ---------- */
   const AU = { ctx: null, master: null, noise: null, last: {} };
+  function sfxVol() { return Math.max(0, Math.min(1.5, TUNE.sfxVol === undefined ? 0.85 : TUNE.sfxVol)); }
   function auInit() {
     if (AU.ctx) { if (AU.ctx.state === 'suspended') AU.ctx.resume().catch(() => {}); return AU.ctx; }
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -442,7 +470,7 @@
     try {
       AU.ctx = new AC();
       AU.master = AU.ctx.createGain();
-      AU.master.gain.value = 0.5;
+      AU.master.gain.value = sfxVol();
       AU.master.connect(AU.ctx.destination);
       const len = Math.floor(AU.ctx.sampleRate * 1.2);
       const buf = AU.ctx.createBuffer(1, len, AU.ctx.sampleRate);
@@ -549,6 +577,65 @@
     } catch (e) { /* keep the game silent on any audio failure */ }
   }
   window.snd = snd;
+
+  /* ---------- background music: every mp3 in /music, shuffled, cross-faded ---------- */
+  const MUSIC_TRACKS = [
+    './music/Sector 7 Anomaly.mp3',
+    './music/Uneasy Cooperation.mp3'
+  ];
+  const MUS = { el: null, list: [], i: -1, on: false, timer: null, fade: null };
+  function musicPickNext() {
+    if (!MUS.list.length) {
+      MUS.list = MUSIC_TRACKS.slice();
+      for (let i = MUS.list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [MUS.list[i], MUS.list[j]] = [MUS.list[j], MUS.list[i]]; }
+      if (MUS.list.length > 1 && MUS.list[0] === MUS.last) { MUS.list.push(MUS.list.shift()); }
+    }
+    return MUS.list.shift();
+  }
+  function musicFade(to, secs, done) {
+    if (!MUS.el) { if (done) done(); return; }
+    clearInterval(MUS.fade);
+    const from = MUS.el.volume, t0 = performance.now(), ms = Math.max(0.05, secs) * 1000, el = MUS.el;
+    MUS.fade = setInterval(() => {
+      const k = Math.min(1, (performance.now() - t0) / ms);
+      try { el.volume = Math.max(0, Math.min(1, from + (to - from) * k)); } catch (e) {}
+      if (k >= 1) { clearInterval(MUS.fade); MUS.fade = null; if (done) done(); }
+    }, 40);
+  }
+  function musicPlay(url) {
+    MUS.last = url;
+    const el = new Audio();
+    el.src = url; el.loop = false; el.preload = 'auto'; el.volume = 0;
+    MUS.el = el;
+    el.addEventListener('ended', () => {
+      // fade the finished track down, then cross-fade into the next one
+      musicFade(0, 2.5, () => {
+        if (MUS.on) musicPlay(musicPickNext());
+      });
+    });
+    el.addEventListener('error', () => {
+      if (MUS.on) setTimeout(() => { if (MUS.on) musicPlay(musicPickNext()); }, 1500);
+    });
+    el.play().then(() => musicFade(musicTarget(), 2.0)).catch(() => { /* need a gesture first */ });
+  }
+  function musicTarget() { return Math.max(0, Math.min(1, TUNE.musicVol === undefined ? 0.22 : TUNE.musicVol)); }
+  function musicStart() {
+    if (MUS.on) return;
+    MUS.on = true;
+    const el = AU.ctx;
+    musicPlay(musicPickNext());
+  }
+  function musicStop() {
+    MUS.on = false;
+    if (MUS.el) { const el = MUS.el; musicFade(0, 1.2, () => { try { el.pause(); } catch (e) {} }); }
+    MUS.el = null;
+  }
+  ['pointerdown', 'keydown', 'touchstart'].forEach(ev => window.addEventListener(ev, () => {
+    // browsers block audio until the first gesture; retry the track if it was waiting
+    if (MUS.on && MUS.el && MUS.el.paused && MUS.el.currentTime === 0) MUS.el.play().then(() => musicFade(musicTarget(), 1.2)).catch(() => {});
+  }, { passive: true }));
+  function musicApplyVol() { if (MUS.on && MUS.el && !MUS.el.paused) MUS.el.volume = musicTarget(); }
+  window.MUSIC = { start: musicStart, stop: musicStop, applyVol: musicApplyVol, state: MUS };
 
   /* ---------- upgrades ---------- */
   const UPGRADES = [
@@ -1127,7 +1214,7 @@
     cinderRange: 2500, cinderSlow: 0.5, cinderPush: 180,
     // controls (experimental)
     startOre: 0, startCrystal: 0,
-    backtap: false, backtapSens: 10, shootMode: "button", inputMode: "mobile"
+    backtap: false, backtapSens: 10, shootMode: "button", inputMode: "mobile", musicVol: 0.22, sfxVol: 0.85
   };
   const TUNE = Object.assign({}, TUNE_DEF);
   save.tune = TUNE;
@@ -6247,10 +6334,25 @@
   function renderShopIfOpen() { renderAllShops(); }
 
   // the shop belongs to the player it is shown for: always build it (and run its buttons) as that player
+  // squeeze the Bridge Command panel to one screen: drop the blurbs only when they do not fit
+  function fitShop(panel) {
+    if (!panel) return;
+    panel.classList.remove('tight');
+    if (panel.scrollHeight > panel.clientHeight + 2) panel.classList.add('tight');
+  }
+  const shopLastTab = {};
   function renderShop(p) {
     p = p || (CP.v.docked ? CP : (PL.find(q => q.v.docked) || CP));
     const keep = CP; setCP(p);
+    const sfx = (p && p.id) ? '2' : '';
+    const ov = document.getElementById('shop' + sfx);
+    const panel = ov ? ov.querySelector('.panel') : null;
+    const tabNow = G.shopTab || 'escort';
+    const same = shopLastTab[sfx] === tabNow;
+    const st = panel ? panel.scrollTop : 0;
     try { renderShopBody(p); } finally { setCP(keep); }
+    // rebuilding the list must not jump the panel back to the top on mobile
+    if (panel) { panel.scrollTop = same ? st : 0; shopLastTab[sfx] = tabNow; fitShop(panel); }
   }
 
   /* ---------- diplomacy tab: one row per other fleet ---------- */
@@ -6806,6 +6908,10 @@
       ['tradeCrystalForOre', 'Ore received for 1 crystal', 1],
       ['metroRatingBonus', 'Rating bonus with all rivals while owned', 1]
     ]},
+    { title: 'Sound', items: [
+      ['sfxVol', 'Sound effects volume (0 – 1.5)', 0.05],
+      ['musicVol', 'Background music volume (0 – 1)', 0.02]
+    ]},
     { title: 'Controls', items: [
       ['inputMode', 'Input device', 1, [['mobile', 'Mobile touch'], ['controller', 'Xbox controller']]],
       ['shootMode', 'Shoot control (touch)', 1, [['button', 'Fire button'], ['release', 'Release tap'], ['backtap', 'Back-tap (knock the phone)']]],
@@ -6899,6 +7005,8 @@
   }
 
   function tweakApply() {
+    if (window.MUSIC) window.MUSIC.applyVol();
+    if (AU.master) AU.master.gain.value = sfxVol();
     // live ships pick the new numbers up at once
     const d = derived();
     if (G.ship) {
@@ -7640,6 +7748,7 @@
 
   function beginGame(pads) {
     if (!G.startScreen) return;
+    if (window.MUSIC) window.MUSIC.start();
     const two = pads.length >= 2;
     PL.length = 1;
     P1.gp = pads.length ? pads[0] : -1;
