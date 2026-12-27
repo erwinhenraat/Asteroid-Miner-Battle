@@ -304,7 +304,7 @@
 
 <div class="overlay hidden" id="shop">
   <div class="panel">
-    <h2>Bridge Command <span id="shopOre" class="big" style="color:#7ef0c4;font-size:16px">◈ 0</span></h2>
+    <h2>Bridge Command <span id="shopOre" class="big" style="color:#7ef0c4;font-size:16px">◈ 0  ❖ 0</span></h2>
     <p class="sub">Docked aboard <b id="shopMs">MS Argo</b>. Her tractor beam gathers the ore you blast loose — spend it here. Fittings are yours to keep, even if the hull blows.</p>
     <div class="tabs">
       <button class="tab on" id="tabEscort">🛠 Shipyard</button>
@@ -322,7 +322,7 @@
 
 <div class="overlay hidden" id="shop2">
   <div class="panel">
-    <h2>Bridge Command <span id="shopOre2" class="big" style="color:#7ef0c4;font-size:16px">◈ 0</span></h2>
+    <h2>Bridge Command <span id="shopOre2" class="big" style="color:#7ef0c4;font-size:16px">◈ 0  ❖ 0</span></h2>
     <p class="sub">Docked aboard <b id="shopMs2">MS Argo</b>. Her tractor beam gathers the ore you blast loose — spend it here. Fittings are yours to keep, even if the hull blows.</p>
     <div class="tabs">
       <button class="tab on" id="tabEscort2">🛠 Shipyard</button>
@@ -781,6 +781,28 @@
   // rivals think about offers once in a while, driven by the rating and the relation
   function dipOfferTick(rv, dt) {
     if (!rv.f || rv.dead) return;
+    // answer truce / alliance offers from other rivals
+    if (G.offers && G.offers.length) {
+      for (const o of [...G.offers]) {
+        if (o.to !== rv.f.id || !rivalOfFleet(o.from)) continue;
+        o.waitT = (o.waitT === undefined ? rnd(2, 5) : o.waitT - dt);
+        if (o.waitT > 0) continue;
+        const rel = relation(o.from, rv.f.id);
+        const C = G.coalition;
+        const pack = !!(C && C.leader && C.leader !== o.from && C.leader !== rv.f.id);
+        const willing = pack && rating(o.from, rv.f.id) >= TUNE.coalitionMin;
+        if (o.want === 'peace' && rel === 'war') {
+          const ok = willing || negotiate(o.from, rv.f.id, 'peace');
+          setRelation(o.from, rv.f.id, ok ? 'peace' : rel);
+          addRating(o.from, rv.f.id, ok ? TUNE.dipAcceptOfferTruce : -TUNE.dipRejectOffer);
+        } else if (o.want === 'ally' && rel === 'peace') {
+          const ok = willing || negotiate(o.from, rv.f.id, 'ally');
+          setRelation(o.from, rv.f.id, ok ? 'ally' : rel);
+          addRating(o.from, rv.f.id, ok ? TUNE.dipAcceptOfferAlly : -TUNE.dipRejectOffer);
+        }
+        clearOffers(o.from, rv.f.id);
+      }
+    }
     rv.offerT = (rv.offerT === undefined ? rnd(12, 30) : rv.offerT - dt);
     if (rv.offerT > 0) return;
     rv.offerT = rnd(22, 40);
@@ -791,6 +813,112 @@
       else if (rel === 'peace' && r >= TUNE.dipSendAllyAt) pushOffer(rv.f.id, p.fid, 'ally');
       else if (rel === 'ally' && r <= -TUNE.dipDropAllyAt) { setRelation(rv.f.id, p.fid, 'war'); clearOffers(rv.f.id, p.fid); }
     }
+  }
+  /* ---------- the pack: bonding against a fleet with the upper hand ----------
+     When one fleet holds at least two more planets than any other, the rivals
+     against it not only go for its bases: they try to bond with everyone else.
+     Each pays the fleet she gets on best with (highest rating) to lift the
+     rating, offers a truce, then an alliance — never with the fleet on top —
+     and every rival in the pack converges on the same base of the leader. */
+  function upperHandFleet() {
+    const counts = {};
+    for (const p of BODIES) if (p.colony) counts[p.colony.fleet] = (counts[p.colony.fleet] || 0) + 1;
+    const ids = ['argo', 'green'];
+    for (const rv of G.rivals) if (rv.f) ids.push(rv.f.id);
+    let lead = null, ln = 0, second = 0;
+    for (const id of ids) {
+      const n = counts[id] || 0;
+      if (n > ln) { second = Math.max(second, ln); ln = n; lead = id; }
+      else if (n > second) second = n;
+    }
+    if (!lead || ln < 2 || ln - second < 2) return null;
+    return lead;
+  }
+  function factionAlive(id) {
+    if (id === 'argo') return !!(PL[0] && PL[0].fid);
+    if (id === 'green') return !!(PL[1] && PL[1].fid === 'green');
+    const rv = rivalOfFleet(id);
+    return !!(rv && !rv.dead);
+  }
+  function coalitionTick() {
+    const leader = upperHandFleet();
+    if (!leader) { G.coalition = null; return; }
+    if (!G.coalition || G.coalition.leader !== leader) G.coalition = { leader, target: null };
+    const C = G.coalition;
+    let tp = C.target ? bodyByName(C.target) : null;
+    if (!tp || !tp.colony || tp.colony.fleet !== leader) {
+      // the leader's base closest on average to the other rivals
+      let best = null, bd = 1e9;
+      for (const p of BODIES) {
+        if (!p.colony || p.colony.fleet !== leader) continue;
+        let d = 0, n = 0;
+        for (const rv of G.rivals) if (rv.f && !rv.dead && rv.f.id !== leader) { d += dist(rv.x, rv.y, p.x, p.y); n++; }
+        d = n ? d / n : dist(0, 0, p.x, p.y);
+        if (d < bd) { bd = d; best = p; }
+      }
+      C.target = best ? best.name : null; tp = best;
+    }
+    if (!tp || !tp.colony) return;
+    for (const rv of G.rivals) {
+      if (!rv.f || rv.dead || rv.f.id === leader) continue;
+      // no compact with the fleet on top
+      if (atPeace(rv.f.id, leader)) { setRelation(rv.f.id, leader, 'war'); clearOffers(rv.f.id, leader); clearOffers(leader, rv.f.id); }
+      // the miner mothership sticks to her trade: she keeps mining, not attacking
+      if (docName(rv) === 'miner') {
+        if (rv.balanceT) { rv.balanceT = null; rv.balanceOwner = null; if (rv.colMode === 'attack') { rv.colMode = null; rv.colPlan = null; } }
+        continue;
+      }
+      // everyone else in the pack goes for the same base
+      rv.balanceT = tp; rv.balanceOwner = leader; rv.colMode = 'attack'; rv.colPlan = tp;
+    }
+  }
+  // one rival, while the pack is forming: pay its best-rated friend, then ask
+  function coalitionSeek(rv, dt) {
+    const C = G.coalition, leader = C && C.leader;
+    if (!leader || leader === rv.f.id) return;
+    rv.coalT = (rv.coalT === undefined ? rnd(3, 8) : rv.coalT - dt);
+    if (rv.coalT > 0) return;
+    rv.coalT = rnd(6, 12);
+    const me = rv.f.id;
+    const others = ['argo', 'green', ...G.rivals.filter(r => r.f).map(r => r.f.id)]
+      .filter(id => id !== me && id !== leader && factionAlive(id));
+    if (!others.length) return;
+    let best = null, br = -1e9;
+    for (const id of others) {
+      if (relation(me, id) === 'ally') continue;
+      const r = rating(me, id);
+      if (r > br) { br = r; best = id; }
+    }
+    if (!best) return;
+    const rel = relation(me, best);
+    const need = rel === 'war' ? TUNE.dipSendTruceAt : TUNE.dipSendAllyAt;
+    let r = rating(me, best);
+    // pay to lift the rating up to the threshold: ore first, then crystal
+    if (r < need) {
+      const dest = storeOfFleet(best) || rivalOfFleet(best);
+      if (dest && TUNE.dipOrePer > 0) {
+        const want = Math.min(Math.ceil((need - r) * TUNE.dipOrePer), Math.floor(rv.ore || 0));
+        if (want > 0) {
+          rv.ore -= want; dest.ore += want;
+          addRating(me, best, Math.min(TUNE.dipOreGain, want / TUNE.dipOrePer));
+          r = rating(me, best);
+        }
+      }
+      if (r < need && dest && TUNE.dipCrystalPer > 0) {
+        const want = Math.min(Math.ceil((need - r) * TUNE.dipCrystalPer), Math.floor(rv.crystal || 0));
+        if (want > 0) {
+          rv.crystal = (rv.crystal || 0) - want; dest.crystal = (dest.crystal || 0) + want;
+          addRating(me, best, Math.min(TUNE.dipCrystalGain, want / TUNE.dipCrystalPer));
+        }
+      }
+    }
+    if (relation(me, best) === 'war') pushOffer(me, best, 'peace');
+    else if (relation(me, best) === 'peace') pushOffer(me, best, 'ally');
+  }
+  function updateCoalition(dt) {
+    G.coalT = (G.coalT === undefined ? 3 : G.coalT - dt);
+    if (G.coalT <= 0) { G.coalT = 4; coalitionTick(); }
+    if (G.coalition) for (const rv of G.rivals) if (rv.f && !rv.dead) coalitionSeek(rv, dt);
   }
   const fmtRating = r => (r > 0 ? '+' : '') + Math.round(r);
   // ids of every fleet this one is allied with (itself included)
@@ -963,6 +1091,8 @@
     // rivals accept a truce / an alliance by rating and relative strength
     dipPeaceMin: -25, dipPeacePower: 0.75, dipPeaceRating: 30, dipPeaceRatingPower: 0.5,
     dipAllyMin: 20, dipAllyPower: 0.9, dipAllyHighRating: 55, dipAllyHighPower: 0.5,
+    coalitionMin: -20,
+    rivalMinerShare: 0.7,
     argoCrystalHp: 0.5, argoCrystalSpeed: 1400, argoCrystalRange: 3000, argoCrystalRivalRange: 2600,
     // Metropolis: Trader Lounge exchange rates and its diplomatic weight
     tradeOreForCrystal: 15, tradeCrystalForOre: 5, metroRatingBonus: 25,
@@ -1457,6 +1587,12 @@
     return n;
   }
   function rivalBalanceCheck(rv) {
+    // a pack is forming against a fleet on top: every rival joins it
+    const C = G.coalition;
+    if (C && C.leader && C.target && C.leader !== fitness(rv) && docName(rv) !== 'miner') {
+      const tp = bodyByName(C.target);
+      if (tp && tp.colony && tp.colony.fleet === C.leader) { rv.balanceT = tp; rv.balanceOwner = C.leader; rv.colMode = 'attack'; rv.colPlan = tp; return; }
+    }
     // still working on a standing base: keep at it
     if (rv.balanceT && rv.balanceT.colony && rv.balanceOwner && rv.balanceT.colony.fleet === rv.balanceOwner) {
       rv.colMode = 'attack'; rv.colPlan = rv.balanceT; return;
@@ -1485,6 +1621,11 @@
   }
 
   function rivalPlanColony(rv) {
+    const C = G.coalition;
+    if (C && C.leader && C.target && C.leader !== fitness(rv) && docName(rv) !== 'miner') {
+      const tp = bodyByName(C.target);
+      if (tp && tp.colony && tp.colony.fleet === C.leader) { rv.balanceT = tp; rv.balanceOwner = C.leader; rv.colMode = 'attack'; rv.colPlan = tp; return; }
+    }
     if (rv.balanceT && rv.balanceT.colony && rv.balanceT.colony.fleet === rv.balanceOwner) {
       rv.colMode = 'attack'; rv.colPlan = rv.balanceT; return;
     }
@@ -1500,7 +1641,36 @@
 
   const rivalWantsColony = rv => BODIES.some(b => !b.colony || b.colony.fleet !== rv.f.id);
   // a share of every gain is set aside for a colonizer, so buying fittings never eats it up
+  // a miner mothership in an alliance sticks to her trade: she keeps mining
+  // instead of joining the pack's assault, and hands 70% of what she gathers
+  // to her allies, divided equally between them.
+  function rivalMinerAllies(rv) {
+    if (!rv.f || docName(rv) !== 'miner') return [];
+    const out = [];
+    for (const id of DIP_IDS) {
+      if (id === rv.f.id || relation(rv.f.id, id) !== 'ally') continue;
+      if (!factionAlive(id)) continue;
+      if (storeOfFleet(id) || rivalOfFleet(id)) out.push(id);
+    }
+    return out;
+  }
+  function rivalMinerShare(rv, kind, amt) {
+    const share = clamp(TUNE.rivalMinerShare === undefined ? 0.7 : TUNE.rivalMinerShare, 0, 1);
+    if (!(amt > 0) || !(share > 0)) return amt;
+    const allies = rivalMinerAllies(rv);
+    if (!allies.length) return amt;
+    const give = amt * share / allies.length;
+    for (const id of allies) {
+      const dest = storeOfFleet(id) || rivalOfFleet(id);
+      if (!dest) continue;
+      if (kind === 'ore') dest.ore = (dest.ore || 0) + give;
+      else dest.crystal = (dest.crystal || 0) + give;
+    }
+    return amt * (1 - share);
+  }
   function rivalAddOre(rv, amt) {
+    if (!(amt > 0)) return;
+    amt = rivalMinerShare(rv, 'ore', amt);
     if (!(amt > 0)) return;
     if (!rv.colonizer && rivalWantsColony(rv)) {
       const room = Math.max(0, TUNE.colonizerOre - (rv.colOre || 0));
@@ -1510,6 +1680,8 @@
     rv.ore = (rv.ore || 0) + amt;
   }
   function rivalAddCrystal(rv, amt) {
+    if (!(amt > 0)) return;
+    amt = rivalMinerShare(rv, 'crystal', amt);
     if (!(amt > 0)) return;
     if (!rv.colonizer && rivalWantsColony(rv)) {
       const room = Math.max(0, TUNE.colonizerCrystal - (rv.colCry || 0));
@@ -1788,6 +1960,7 @@
 
   function updateRivals(dt) {
     const s = G.ship;
+    updateCoalition(dt);
     for (const rv of G.rivals) {
       if (rv.dead) {
         rv.deadT += dt;
@@ -6224,7 +6397,7 @@
     });
 
     const oreEl = document.getElementById('shopOre' + (p.id ? '2' : ''));
-    if (oreEl) oreEl.textContent = '◈ ' + Math.round(save.ore);
+    if (oreEl) oreEl.textContent = '◈ ' + Math.round(save.ore) + '  ❖ ' + Math.round(save.crystal || 0);
     applyShopSel(p);
   }
 
@@ -6301,7 +6474,7 @@
       }, (save.crystal || 0) < amt);
 
     const oreEl = document.getElementById('shopOre' + (p.id ? '2' : ''));
-    if (oreEl) oreEl.textContent = '◈ ' + Math.round(save.ore);
+    if (oreEl) oreEl.textContent = '◈ ' + Math.round(save.ore) + '  ❖ ' + Math.round(save.crystal || 0);
     applyShopSel(p);
   }
 
@@ -6443,7 +6616,7 @@
       row.appendChild(btn);
       list.appendChild(row);
     });
-    el('shopOre').textContent = '◈ ' + Math.round(save.ore);
+    el('shopOre').textContent = '◈ ' + Math.round(save.ore) + '  ❖ ' + Math.round(save.crystal || 0);
     applyShopSel(p);
   }
 
@@ -6581,7 +6754,9 @@
       ['dipAllyMin', 'Rival refuses an alliance below rating', 1],
       ['dipAllyPower', 'Rival accepts an alliance at strength ratio', 0.05],
       ['dipAllyHighRating', 'Rival accepts an alliance at rating (weaker)', 1],
-      ['dipAllyHighPower', '  … and strength ratio', 0.05]
+      ['dipAllyHighPower', '  … and strength ratio', 0.05],
+      ['coalitionMin', 'Pack against the leader: rating needed to agree a truce or alliance', 1],
+      ['rivalMinerShare', 'Allied miner MS: share of resources given to allies', 0.05]
     ]},
     { title: 'Planet perks', items: [
       ['emberBonus', 'Ember reactor core: bonus solar levels', 1],
